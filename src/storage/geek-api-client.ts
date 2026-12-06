@@ -183,6 +183,16 @@ export type RunPresence =
   | { kind: 'unknown'; reason: string };
 
 /**
+ * JSON by media type: application/json, or the problem+json that ASP.NET sends for a ProblemDetails
+ * body. GeekAPI's own 404 for a run it no longer holds arrives as application/problem+json; until
+ * 2026-10-11 only application/json was accepted, so every such answer read as no answer and 107
+ * replaced runs kept their local records.
+ */
+function isJsonContentType(contentType: string): boolean {
+  return contentType.includes('application/json') || contentType.includes('application/problem+json');
+}
+
+/**
  * Whether a 404 came from GeekAPI or from something in front of it.
  *
  * An allowlist, deliberately, and not a match on the proxy's wording. Railway can reword
@@ -198,33 +208,6 @@ export type RunPresence =
  * An HTML error page, an empty body, a proxy's JSON that is not our contract, or a body that will
  * not parse all mean the same thing here: we did not hear from GeekAPI, so we do not know.
  */
-/**
- * JSON by media type: application/json, or the problem+json that ASP.NET sends for a ProblemDetails
- * body. GeekAPI's own 404 for a run it no longer holds arrives as application/problem+json; until
- * 2026-10-11 only application/json was accepted, so every such answer read as no answer and 107
- * replaced runs kept their local records.
- */
-/**
- * The run a news create was refused for, when GeekAPI refused it with 409 in its own shape and named the run (`runId` at the top
- * of its problem+json). Null for any other error: a 409 without it is still an error.
- */
-function duplicateNewsRunId(err: unknown): string | null {
-  if (!(err instanceof PersistenceError) || err.status !== 409 || err.unreachable || err.body === null) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(err.body);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== 'object' || parsed === null) return null;
-  const runId = (parsed as Record<string, unknown>).runId;
-  return typeof runId === 'string' && runId.trim() ? runId.trim() : null;
-}
-
-function isJsonContentType(contentType: string): boolean {
-  return contentType.includes('application/json') || contentType.includes('application/problem+json');
-}
-
 async function classify404(res: Response): Promise<RunPresence> {
   const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
   if (!isJsonContentType(contentType)) {
@@ -777,6 +760,23 @@ export class GeekApiClient {
 /** GeekAPI is required — never returns null. */
 export function createGeekApiClient(): GeekApiClient {
   return new GeekApiClient();
+}
+
+/**
+ * The run a news create was refused for, when GeekAPI refused it with 409 in its own shape and named the run (`runId` at the top
+ * of its problem+json). Null for any other error: a 409 without it is still an error.
+ */
+function duplicateNewsRunId(err: unknown): string | null {
+  if (!(err instanceof PersistenceError) || err.status !== 409 || err.unreachable || err.body === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(err.body);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const runId = (parsed as Record<string, unknown>).runId;
+  return typeof runId === 'string' && runId.trim() ? runId.trim() : null;
 }
 
 function formatIngestFailure(
