@@ -2,10 +2,18 @@
 import { config as loadEnv } from 'dotenv';
 loadEnv();
 loadEnv({ path: '.env.local', override: true });
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createCrawlApiServer } from './api/server.js';
-import { isPrepareFailure, startCrawl } from './crawl/orchestrator.js';
+import {
+  isPrepareDuplicate,
+  isPrepareFailure,
+  startCrawl,
+} from './crawl/orchestrator.js';
 import { openProcessLog } from './crawl/run-log.js';
+import { CrawlTypes } from './crawl/types.js';
+import { formatNewsSummary, runNewsBatch } from './news/news-batch.js';
+import { requireGeekApiEnv } from './storage/geek-api-client.js';
 import { renderFailures, summarizeFailures } from './storage/failures-report.js';
 
 function usage(): never {
@@ -13,6 +21,7 @@ function usage(): never {
 
 Usage:
   npm run crawl -- --seed <url> [--seed <url>...] [--type partner|competitors|local|project-site|consultancy-competitors|receptionist|prospect] [--max N]
+  npm run news -- [--file <export.jsonl>] [--topic <topic>]   one news crawl per article; reads stdin when no --file
   npm run serve
   npm run failures [-- --data-dir <dir>]   what failed, and why
 
@@ -66,6 +75,12 @@ async function cmdCrawl(argv: string[]) {
     maxRequestsPerCrawl,
     dataDir,
   });
+  if (isPrepareDuplicate(result)) {
+    // Only a news create can be a duplicate, and `crawl` does not start news runs, so this is a refusal to report, not a result.
+    console.error(JSON.stringify({ ok: false, runId: result.runId, error: 'GeekAPI already holds this run' }, null, 2));
+    process.exitCode = 1;
+    return;
+  }
   if (isPrepareFailure(result)) {
     console.error(JSON.stringify({ ok: false, runId: result.runId, error: result.failure }, null, 2));
     process.exitCode = 1;
@@ -88,6 +103,72 @@ async function cmdCrawl(argv: string[]) {
       2,
     ),
   );
+}
+
+/**
+ * `news`: one news crawl per verified article in a Geek-News-Aggregator export. Each article's run is started through startCrawl,
+ * the same path `crawl` uses, with the article's batch and source. Exits 1 if any article failed, any line was malformed, or the
+ * batch stopped with articles not attempted; a duplicate is an answer, not a failure, and exits 0.
+ */
+async function cmdNews(argv: string[]) {
+  const { file, topic, dataDir } = parseNewsArgs(argv);
+  if (!requireProcessLog(dataDir)) return;
+  requireGeekApiEnv();
+
+  const text = file === undefined ? await readStdin() : await readFile(file, 'utf8');
+  console.log(`Starting news batch from ${file ?? 'stdin'}${topic ? ` topic=${topic}` : ''}`);
+
+  const summary = await runNewsBatch({
+    lines: text.split(/\r?\n/),
+    topic,
+    start: async (article) => {
+      const result = await startCrawl({
+        seeds: [article.url],
+        crawlType: CrawlTypes.News,
+        dataDir,
+        news: { batchId: article.collectionRunId, source: article.source },
+      });
+      if (isPrepareDuplicate(result)) return { kind: 'duplicate', runId: result.runId };
+      if (isPrepareFailure(result)) return { kind: 'failed', runId: result.runId, reason: result.failure };
+      return { kind: 'created', runId: result.runId };
+    },
+    report: (message) => console.log(message),
+    warn: (message) => console.error(message),
+  });
+
+  console.log(formatNewsSummary(summary));
+  if (summary.malformed + summary.failed + summary.notAttempted > 0) process.exitCode = 1;
+}
+
+function parseNewsArgs(argv: string[]) {
+  let file: string | undefined;
+  let topic: string | undefined;
+  let dataDir: string | undefined;
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--file') {
+      file = argv[++i] ?? usage();
+    } else if (a === '--topic') {
+      topic = argv[++i] ?? usage();
+    } else if (a === '--data-dir') {
+      dataDir = argv[++i];
+    } else if (a === '--help' || a === '-h') {
+      usage();
+    } else {
+      console.error(`Unknown argument for news: ${a}`);
+      usage();
+    }
+  }
+
+  return { file, topic, dataDir };
+}
+
+async function readStdin(): Promise<string> {
+  let text = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) text += chunk;
+  return text;
 }
 
 /**
@@ -128,6 +209,7 @@ function requireProcessLog(dataDir: string | undefined): boolean {
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === 'crawl') return cmdCrawl(rest);
+  if (cmd === 'news') return cmdNews(rest);
   if (cmd === 'serve') return cmdServe();
   if (cmd === 'failures') return cmdFailures(rest);
   usage();

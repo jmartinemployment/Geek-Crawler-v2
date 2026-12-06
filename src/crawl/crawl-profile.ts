@@ -24,6 +24,11 @@ export type CrawlProfile = {
   maxDepth: number | null;
   /** Apply the section quota table. `false` leaves every directory uncapped. */
   useSectionQuotas: boolean;
+  /**
+   * The run is its seed page and nothing else: no sitemap is read, no link is followed, no browser
+   * harvest runs. Only the `news` type sets it.
+   */
+  seedOnly: boolean;
 };
 
 /**
@@ -50,6 +55,7 @@ const THIRD_PARTY: CrawlProfile = {
   // under depth in the discovery report, so setting a cap here is measurable.
   maxDepth: null,
   useSectionQuotas: true,
+  seedOnly: false,
 };
 
 /**
@@ -81,6 +87,7 @@ const PROFILES: Record<CrawlType, CrawlProfile> = {
     defaultMaxPages: MAX_PAGES_PER_SITE,
     maxDepth: null,
     useSectionQuotas: false,
+    seedOnly: false,
   },
 
   // A Geek-Receptionist client's own site (Jeff, 2026-11-21). Written out, not inherited, like every other entry. It takes the same
@@ -91,6 +98,16 @@ const PROFILES: Record<CrawlType, CrawlProfile> = {
     defaultMaxPages: MAX_PAGES_PER_SITE,
     maxDepth: null,
     useSectionQuotas: false,
+    seedOnly: false,
+  },
+
+  // One news article (geek-news-aggregator.md, M3). The seed page is the whole run: one request, no sitemap, no link followed, so no
+  // quota or depth applies and the page budget is the one page. maxDepth stays null, as for every type, because no link is followed.
+  [CrawlTypes.News]: {
+    defaultMaxPages: 1,
+    maxDepth: null,
+    useSectionQuotas: false,
+    seedOnly: true,
   },
 };
 

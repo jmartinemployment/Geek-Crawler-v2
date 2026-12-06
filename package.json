@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsc",
     "crawl": "tsx src/cli.ts crawl",
+    "news": "tsx src/cli.ts news",
     "serve": "tsx src/cli.ts serve",
     "failures": "tsx src/cli.ts failures",
     "start": "node dist/cli.js",

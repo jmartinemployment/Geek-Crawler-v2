@@ -28,6 +28,12 @@ export const CrawlTypes = {
    * competitor or own-site evidence, and Content Creator resolves runs by an exact type, so a prospect crawl is never read as any of them.
    */
   Prospect: 'prospect',
+  /**
+   * One news article verified by Geek-News-Aggregator (geek-news-aggregator.md, M3). A news run is its seed page and nothing
+   * else: no sitemap, no link followed. Only the `news` command starts it, with the article's batch and source; `crawl` and the
+   * API refuse it, and GeekAPI refuses a news run without both.
+   */
+  News: 'news',
 } as const;
 
 export type CrawlType = (typeof CrawlTypes)[keyof typeof CrawlTypes];

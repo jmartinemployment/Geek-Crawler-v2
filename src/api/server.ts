@@ -1,9 +1,14 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { isPrepareFailure, prepareCrawl, startCrawl } from '../crawl/orchestrator.js';
+import {
+  isPrepareDuplicate,
+  isPrepareFailure,
+  prepareCrawl,
+  startCrawl,
+} from '../crawl/orchestrator.js';
 import { openProcessLog, processLogFailure } from '../crawl/run-log.js';
-import { CRAWL_TYPE_VALUES } from '../crawl/types.js';
+import { CRAWL_TYPE_VALUES, CrawlTypes } from '../crawl/types.js';
 import { createGeekApiClient, requireGeekApiEnv } from '../storage/geek-api-client.js';
 import { requestCancel } from '../crawl/cancel-registry.js';
 import { createJsonRunStore } from '../storage/runs.js';
@@ -157,6 +162,12 @@ export function createCrawlApiServer(options?: { dataDir?: string; port?: number
             error: `Invalid crawlType "${String(body.crawlType)}". Use: ${CRAWL_TYPE_VALUES.join(' | ')}`,
           });
         }
+        if (crawlType === CrawlTypes.News) {
+          // A news run needs the article it crawls, which this route does not take. `npm run news` supplies it.
+          return send(res, 400, {
+            error: 'A news crawl is started by `npm run news`, which supplies its article; this route cannot.',
+          });
+        }
         const maxRaw = body.maxRequestsPerCrawl != null ? Number(body.maxRequestsPerCrawl) : NaN;
         const maxRequestsPerCrawl =
           Number.isFinite(maxRaw) && maxRaw > 0 ? maxRaw : undefined;
@@ -189,6 +200,9 @@ export function createCrawlApiServer(options?: { dataDir?: string; port?: number
               maxRequestsPerCrawl,
               maxConcurrency,
             });
+            if (isPrepareDuplicate(result)) {
+              return send(res, 409, { error: 'GeekAPI already holds this run', runId: result.runId });
+            }
             if (isPrepareFailure(result)) {
               return send(res, 500, { error: result.failure, runId: result.runId });
             }
@@ -222,6 +236,11 @@ export function createCrawlApiServer(options?: { dataDir?: string; port?: number
           // Nothing was started, so the seed must not stay claimed.
           inFlightSlots.delete(slotKey);
           throw err;
+        }
+        if (isPrepareDuplicate(prepared)) {
+          // Nothing was created here, so this request holds nothing and the seed must not stay claimed.
+          inFlightSlots.delete(slotKey);
+          return send(res, 409, { error: 'GeekAPI already holds this run', runId: prepared.runId });
         }
         if (isPrepareFailure(prepared)) {
           // Created, failed and purged before crawling. Nothing holds the seed.

@@ -18,6 +18,7 @@
  */
 
 import type { Block } from '../crawl/extract-content.js';
+import { CrawlTypes } from '../crawl/types.js';
 import { ConfigError, PersistenceError, describeTransportError } from './errors.js';
 import {
   MAX_BATCH_BODY_BYTES,
@@ -34,6 +35,30 @@ export type ApiRunSnapshot = {
   status: string;
   seedUrls?: string[];
 };
+
+/**
+ * The article a news run is for, as Geek-News-Aggregator verified it. GeekAPI stores it on the run; a field the
+ * source did not publish is left out, never filled in.
+ */
+export type NewsSource = {
+  aggregatorArticleId: string;
+  schemaType: string;
+  headline: string;
+  datePublished: string;
+  authors: string[];
+  publisher: { name: string; url?: string };
+};
+
+/** The run was created here. */
+export type CreatedRun = ApiRunSnapshot & { kind: 'created' };
+
+/**
+ * GeekAPI answered 409 for a news create because a news run already holds this seed URL. Nothing was created; `runId` is the run
+ * that holds it. Not an error: the article was crawled already.
+ */
+export type DuplicateRun = { kind: 'duplicate'; runId: string };
+
+export type CreateRunOutcome = CreatedRun | DuplicateRun;
 
 export type CreatedPage = { url: string; pageId: string };
 
@@ -179,6 +204,23 @@ export type RunPresence =
  * 2026-10-11 only application/json was accepted, so every such answer read as no answer and 107
  * replaced runs kept their local records.
  */
+/**
+ * The run a news create was refused for, when GeekAPI refused it with 409 in its own shape and named the run (`runId` at the top
+ * of its problem+json). Null for any other error: a 409 without it is still an error.
+ */
+function duplicateNewsRunId(err: unknown): string | null {
+  if (!(err instanceof PersistenceError) || err.status !== 409 || err.unreachable || err.body === null) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(err.body);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null;
+  const runId = (parsed as Record<string, unknown>).runId;
+  return typeof runId === 'string' && runId.trim() ? runId.trim() : null;
+}
+
 function isJsonContentType(contentType: string): boolean {
   return contentType.includes('application/json') || contentType.includes('application/problem+json');
 }
@@ -446,6 +488,7 @@ export class GeekApiClient {
         unreachable: !answeredByGeekApi(res, text),
         status: res.status,
         attempts: attempt,
+        body: text,
       });
     }
     if (!text) return undefined as T;
@@ -471,21 +514,56 @@ export class GeekApiClient {
    *
    * A seed the server rejected is not a crawlable run — it would fetch nothing and report
    * complete — so a short seed acceptance fails the run here rather than at the first empty batch.
+   *
+   * A news run (CrawlTypes.News) carries its `newsBatchId` and `newsSource` and no other type does. GeekAPI answers 409 when
+   * a news run already holds the seed URL; that answer is returned as `{ kind: 'duplicate', runId }`, not thrown, and nothing is
+   * created. Any other 409, and every other refusal, is thrown as before.
    */
-  async createRun(input: { crawlType: string; seeds: string[] }): Promise<ApiRunSnapshot> {
-    const ack = await this.request<{
+  async createRun(input: {
+    crawlType: string;
+    seeds: string[];
+    newsBatchId?: string;
+    newsSource?: NewsSource;
+  }): Promise<CreateRunOutcome> {
+    const isNews = input.crawlType === CrawlTypes.News;
+    if (isNews && (!input.newsBatchId || !input.newsSource)) {
+      throw new Error('A news run is created with its newsBatchId and newsSource; one was not given.');
+    }
+    if (!isNews && (input.newsBatchId !== undefined || input.newsSource !== undefined)) {
+      throw new Error(`newsBatchId and newsSource belong to a news run only, not to ${input.crawlType}.`);
+    }
+
+    let ack: {
       run?: ApiRunSnapshot;
       seedsAccepted?: number;
       rejected?: Array<{ url?: string; reason?: string }>;
-    }>(
-      'POST',
-      '/api/geek-crawler/ingest/runs',
-      {
-        crawlType: input.crawlType,
-        seeds: input.seeds,
-      },
-      { retry: false },
-    );
+    };
+    try {
+      ack = await this.request<{
+        run?: ApiRunSnapshot;
+        seedsAccepted?: number;
+        rejected?: Array<{ url?: string; reason?: string }>;
+      }>(
+        'POST',
+        '/api/geek-crawler/ingest/runs',
+        isNews
+          ? {
+              crawlType: input.crawlType,
+              seeds: input.seeds,
+              newsBatchId: input.newsBatchId,
+              newsSource: input.newsSource,
+            }
+          : {
+              crawlType: input.crawlType,
+              seeds: input.seeds,
+            },
+        { retry: false },
+      );
+    } catch (err) {
+      const existing = isNews ? duplicateNewsRunId(err) : null;
+      if (existing) return { kind: 'duplicate', runId: existing };
+      throw err;
+    }
 
     const run = ack?.run;
     const runId = typeof run?.runId === 'string' ? run.runId.trim() : '';
@@ -505,6 +583,7 @@ export class GeekApiClient {
     }
 
     return {
+      kind: 'created',
       runId,
       crawlType: run.crawlType,
       status: run.status,

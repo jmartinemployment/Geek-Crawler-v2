@@ -5,6 +5,7 @@ import {
   isPersistenceError,
   type CrawlPersist,
 } from '../storage/persist.js';
+import type { NewsSource } from '../storage/geek-api-client.js';
 import { RobotsBlockedError } from '../storage/errors.js';
 import { extractHrefs, sameOriginUrls } from './links.js';
 import { extractCleanContent } from './extract-content.js';
@@ -45,6 +46,8 @@ export type RunCrawlInput = {
   dataDir: string;
   maxRequestsPerCrawl?: number;
   maxConcurrency?: number;
+  /** The batch and the article a news run is for. Set for `news` and only `news`. */
+  news?: { batchId: string; source: NewsSource };
 };
 
 export type RunCrawlResult = {
@@ -71,6 +74,28 @@ export function isPrepareFailure<T extends object>(value: T | PrepareFailure): v
   return 'failure' in value;
 }
 
+/**
+ * A news article GeekAPI already holds a run for. Nothing was created or crawled here, and `runId` is that run. Not a failure:
+ * the article was crawled already.
+ */
+export type PrepareDuplicate = { kind: 'duplicate'; runId: string };
+
+/** The map of a run that reads no sitemap: no URLs to seed the crawl or to admit. */
+function noSiteMap(): SiteMapIndex {
+  return {
+    hasMap: false,
+    urls: new Set(),
+    sources: [],
+    truncated: false,
+    memberKeys: new Set(),
+    failure: null,
+  };
+}
+
+export function isPrepareDuplicate(value: object): value is PrepareDuplicate {
+  return 'kind' in value && value.kind === 'duplicate';
+}
+
 export type PreparedCrawl = {
   runId: string;
   persistMode: string;
@@ -80,7 +105,7 @@ export type PreparedCrawl = {
 
 export async function prepareCheerioCrawl(
   input: RunCrawlInput,
-): Promise<PreparedCrawl | PrepareFailure> {
+): Promise<PreparedCrawl | PrepareFailure | PrepareDuplicate> {
   const seeds = normalizeSeeds(input.seeds);
   if (seeds.length === 0) throw new Error('No valid seed URLs');
 
@@ -97,8 +122,10 @@ export async function prepareCheerioCrawl(
     crawlType: input.crawlType,
     seeds,
     dataDir: input.dataDir,
+    news: input.news,
   });
-  await persist.begin();
+  const begun = await persist.begin();
+  if (begun.kind === 'duplicate') return begun;
   await persist.markRunning();
 
   // The run does not crawl without its log. Opened now, once the run id exists, and a failure
@@ -124,9 +151,9 @@ export async function prepareCheerioCrawl(
 
 export async function runCheerioCrawl(
   input: RunCrawlInput,
-): Promise<RunCrawlResult | PrepareFailure> {
+): Promise<RunCrawlResult | PrepareFailure | PrepareDuplicate> {
   const prepared = await prepareCheerioCrawl(input);
-  if (isPrepareFailure(prepared)) return prepared;
+  if (isPrepareFailure(prepared) || isPrepareDuplicate(prepared)) return prepared;
   return prepared.run();
 }
 
@@ -224,9 +251,12 @@ async function executeCheerioCrawl(
   });
   const proxyConfiguration = buildProxyConfiguration();
 
-  const siteMap: SiteMapIndex = await loadSiteMapIndex(seeds);
+  // A seed-only run reads no sitemap: its seed page is the whole run. Every other type reads one, as it always has.
+  const siteMap: SiteMapIndex = profile.seedOnly ? noSiteMap() : await loadSiteMapIndex(seeds);
   persist.discovery.setSitemap(siteMap.hasMap, siteMap.urls.size, siteMap.truncated);
-  if (siteMap.failure) {
+  if (profile.seedOnly) {
+    log.info('Seed only: the seed page is the whole run; no sitemap is read and no link is followed');
+  } else if (siteMap.failure) {
     // A sitemap only seeds the crawl, so a failed read does not end it. The read stopped at the
     // failed fetch and kept nothing; the crawl goes on by link discovery.
     log.error(`Sitemap read failed, crawling by link discovery: ${siteMap.failure}`);
@@ -290,7 +320,8 @@ async function executeCheerioCrawl(
     urls: string[],
     parentDepth: number,
   ) => {
-    if (persist.rootPersistenceError()) return;
+    // A seed-only run follows no link, so nothing it reads is ever queued.
+    if (profile.seedOnly || persist.rootPersistenceError()) return;
 
     const childDepth = parentDepth + 1;
     const depthExceeded = profile.maxDepth !== null && childDepth > profile.maxDepth;
@@ -647,7 +678,7 @@ async function executeCheerioCrawl(
     // blog-only corpus that looks like a successful crawl, which is the silent failure plans/rules
     // §3a exists to forbid -- lightyear.cloud produced 148 pages, 129 of them blog posts, and
     // reported complete.
-    if (!siteMap.hasMap) {
+    if (!siteMap.hasMap && !profile.seedOnly) {
       const seed = seeds[0];
       if (seed) {
         const harvested = await harvestLinks(seed);

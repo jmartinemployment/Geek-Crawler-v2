@@ -34,15 +34,28 @@ export class PersistenceError extends Error {
    */
   readonly attempts: number;
 
+  /**
+   * The body GeekAPI answered with, when it answered. Read by the one caller that needs a field of
+   * a refusal: a news create answered 409 names the run that already holds the article.
+   */
+  readonly body: string | null;
+
   constructor(
     message: string,
-    options?: { cause?: unknown; unreachable?: boolean; status?: number | null; attempts?: number },
+    options?: {
+      cause?: unknown;
+      unreachable?: boolean;
+      status?: number | null;
+      attempts?: number;
+      body?: string | null;
+    },
   ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = 'PersistenceError';
     this.unreachable = options?.unreachable ?? false;
     this.status = options?.status ?? null;
     this.attempts = options?.attempts ?? 1;
+    this.body = options?.body ?? null;
   }
 }
 

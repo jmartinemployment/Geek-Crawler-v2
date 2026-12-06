@@ -7,6 +7,7 @@ import {
   type Block,
   type CrawlReport,
   type GeekApiClient,
+  type NewsSource,
 } from './geek-api-client.js';
 import { PersistenceError, isPersistenceError } from './errors.js';
 import { archiveRun, type FailureRecord, type PurgeOutcome } from './failure-archive.js';
@@ -71,7 +72,11 @@ export type CrawlPersist = {
   dedup: PageDedupTracker;
   /** What became of every discovered URL. Reported on every terminal transition. */
   discovery: DiscoveryLedger;
-  begin(): Promise<void>;
+  /**
+   * Create the run in GeekAPI. `created` when this call created it; `duplicate` when a news run
+   * already holds the article, in which case nothing else on this object is valid.
+   */
+  begin(): Promise<{ kind: 'created' } | { kind: 'duplicate'; runId: string }>;
   markRunning(): Promise<void>;
   markComplete(): Promise<void>;
   /** One patchRun(failed) attempt; never writes local authority on failure. */
@@ -143,6 +148,8 @@ export function createCrawlPersist(input: {
   crawlType: CrawlType;
   seeds: string[];
   dataDir: string;
+  /** Required for a news run and refused for any other: the batch and the article it is for. */
+  news?: { batchId: string; source: NewsSource };
 }): CrawlPersist {
   const seeds = normalizeSeeds(input.seeds);
   if (seeds.length === 0) throw new PersistenceError('No valid seed URLs');
@@ -336,8 +343,15 @@ export function createCrawlPersist(input: {
         client.createRun({
           crawlType: input.crawlType,
           seeds,
+          newsBatchId: input.news?.batchId,
+          newsSource: input.news?.source,
         }),
       );
+      // GeekAPI already holds this news article's run. Nothing was created here, so no local run is written and this
+      // persist is never marked running: the caller reports the run it names and stops.
+      if (created.kind === 'duplicate') {
+        return { kind: 'duplicate', runId: created.runId };
+      }
       // createRun validates the acknowledgment and throws on a runless one, so a snapshot that
       // gets here always carries a runId.
       runId = created.runId;
@@ -351,6 +365,7 @@ export function createCrawlPersist(input: {
       console.log(
         `Persist mode=api runId=${runId} seedKey=${seedKey.slice(0, 12)}… via GeekAPI`,
       );
+      return { kind: 'created' };
     },
 
     async markRunning() {

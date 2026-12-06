@@ -7,11 +7,36 @@ import { MAX_PAGES_PER_SITE } from './crawl-limits.js';
 const ALL = Object.values(CrawlTypes) as CrawlType[];
 
 /**
- * Every type but the operator's own site. Derived, so a type added later is held to Partner's
- * settings by these tests without anyone remembering to list it here.
+ * Every type but the operator's own sites and the seed-only news type. Derived, so a type added later is held to Partner's
+ * settings by these tests without anyone remembering to list it here. News is a single article, not a third party's site
+ * crawl, so it has a profile of its own, tested below.
  */
 const OWN_SITE_TYPES: readonly string[] = [CrawlTypes.ProjectSite, CrawlTypes.Receptionist];
-const THIRD_PARTY_TYPES = ALL.filter((t) => !OWN_SITE_TYPES.includes(t));
+const NOT_THIRD_PARTY_TYPES: readonly string[] = [...OWN_SITE_TYPES, CrawlTypes.News];
+const THIRD_PARTY_TYPES = ALL.filter((t) => !NOT_THIRD_PARTY_TYPES.includes(t));
+
+describe('news profile', () => {
+  it('is seed-only: one page, no sitemap, no link followed', () => {
+    const news = crawlProfileFor(CrawlTypes.News);
+    assert.equal(news.seedOnly, true);
+    assert.equal(news.defaultMaxPages, 1);
+    assert.equal(news.useSectionQuotas, false);
+    assert.equal(sectionQuotasFor(CrawlTypes.News), null);
+  });
+
+  it('is the only seed-only type, so no third-party or own-site crawl loses its links', () => {
+    for (const t of ALL) {
+      assert.equal(crawlProfileFor(t).seedOnly, t === CrawlTypes.News, `${t} seedOnly`);
+    }
+  });
+
+  it('is a type of its own, never partner, competitor, prospect or own-site evidence', () => {
+    assert.equal(CrawlTypes.News, 'news');
+    for (const other of [...THIRD_PARTY_TYPES, ...OWN_SITE_TYPES]) {
+      assert.notEqual(CrawlTypes.News, other);
+    }
+  });
+});
 
 describe('crawlProfileFor', () => {
   it('gives every third-party type one identical profile', () => {
