@@ -561,5 +561,6 @@ export function createCrawlApiServer(options?: { dataDir?: string; port?: number
     server,
     dataDir,
     inFlight,
+    inFlightSlots,
   };
 }

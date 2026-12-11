@@ -5,6 +5,7 @@ loadEnv({ path: '.env.local', override: true });
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createCrawlApiServer } from './api/server.js';
+import { startScheduleWakeSubscriber } from './api/schedule-wake.js';
 import {
   isPrepareDuplicate,
   isPrepareFailure,
@@ -194,6 +195,17 @@ async function cmdServe() {
   if (!started.ok) {
     console.error(started.reason);
     process.exitCode = 1;
+    return;
+  }
+  const geekApiUrl = process.env.GEEK_API_URL?.trim();
+  const apiKey = process.env.GEEK_BACKEND_API_KEY?.trim();
+  if (geekApiUrl && apiKey) {
+    startScheduleWakeSubscriber({
+      geekApiUrl,
+      apiKey,
+      dataDir: api.dataDir,
+      inFlightSlots: api.inFlightSlots,
+    });
   }
 }
 
