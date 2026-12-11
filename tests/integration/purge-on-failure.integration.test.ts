@@ -3,10 +3,20 @@ import { createServer } from 'node:http';
 import { access, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import { isPrepareFailure, startCrawl } from '../../src/crawl/orchestrator.js';
 import { listFailures, type FailureRecord } from '../../src/storage/failure-archive.js';
 import { startFixtureSite } from '../fixtures/site.js';
+
+let prevAllowLoopback: string | undefined;
+before(() => {
+  prevAllowLoopback = process.env.ALLOW_LOOPBACK_TEST;
+  process.env.ALLOW_LOOPBACK_TEST = '1';
+});
+after(() => {
+  if (prevAllowLoopback === undefined) delete process.env.ALLOW_LOOPBACK_TEST;
+  else process.env.ALLOW_LOOPBACK_TEST = prevAllowLoopback;
+});
 
 const RUN_ID = '55555555-6666-4777-8888-999999999999';
 

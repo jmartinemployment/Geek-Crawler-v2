@@ -4,10 +4,20 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import type { Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before } from 'node:test';
 import { createCrawlApiServer } from '../../src/api/server.js';
 import { processLogPath } from '../../src/crawl/run-log.js';
 import { startFixtureSite } from '../fixtures/site.js';
+
+let prevAllowLoopback: string | undefined;
+before(() => {
+  prevAllowLoopback = process.env.ALLOW_LOOPBACK_TEST;
+  process.env.ALLOW_LOOPBACK_TEST = '1';
+});
+after(() => {
+  if (prevAllowLoopback === undefined) delete process.env.ALLOW_LOOPBACK_TEST;
+  else process.env.ALLOW_LOOPBACK_TEST = prevAllowLoopback;
+});
 
 type Api = ReturnType<typeof createCrawlApiServer>;
 

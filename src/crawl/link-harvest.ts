@@ -1,5 +1,6 @@
 import { chromium, type Browser } from 'playwright';
 import { MOBILE_USER_AGENT } from '../bot/identity.js';
+import { assertSafeUrl } from './ssrf.js';
 
 /**
  * Discover a site's links with a browser, once, when static HTML does not contain them.
@@ -59,11 +60,26 @@ export async function harvestLinks(
     return { ok: false, reason: `seed is not a url: ${seedUrl}` };
   }
 
+  try {
+    await assertSafeUrl(seedUrl);
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+
   let browser: Browser | null = null;
   try {
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ userAgent: MOBILE_USER_AGENT });
     const page = await context.newPage();
+    await page.route('**/*', async (route) => {
+      const targetUrl = route.request().url();
+      try {
+        await assertSafeUrl(targetUrl);
+        await route.continue();
+      } catch {
+        await route.abort('blockedbyclient');
+      }
+    });
 
     // domcontentloaded, not networkidle: the nav markup is in the DOM well before analytics and
     // chat widgets settle, and networkidle on a marketing site can hang until the timeout.

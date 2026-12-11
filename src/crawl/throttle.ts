@@ -1,17 +1,22 @@
 import http from 'node:http';
 import https from 'node:https';
+import { createSsrfSafeLookup } from './ssrf.js';
 
-/** Shared Keep-Alive agents — reuse TCP/TLS across same-host pages. */
+const ssrfLookup = createSsrfSafeLookup();
+
+/** Shared Keep-Alive agents — reuse TCP/TLS across same-host pages, with deterministic SSRF lookup guard. */
 export const httpAgent = new http.Agent({
   keepAlive: true,
   keepAliveMsecs: 30_000,
   maxSockets: 64,
+  lookup: ssrfLookup,
 });
 
 export const httpsAgent = new https.Agent({
   keepAlive: true,
   keepAliveMsecs: 30_000,
   maxSockets: 64,
+  lookup: ssrfLookup,
 });
 
 /** Phase 2 adaptive bounds; residential egress (Phase 4+) should keep max modest. */

@@ -1,6 +1,7 @@
 import { RobotsTxtFile } from 'crawlee';
 import { BOT } from '../bot/identity.js';
-import { RobotsBlockedError } from '../storage/errors.js';
+import { RobotsBlockedError, SsrfBlockedError } from '../storage/errors.js';
+import { assertSafeUrl } from './ssrf.js';
 
 export type RobotsLoadResult =
   | { ok: true; robots: RobotsTxtFile }
@@ -14,6 +15,7 @@ export function createRobotsGate() {
     const cached = cache.get(origin);
     if (cached) return cached;
     try {
+      await assertSafeUrl(`${origin}/robots.txt`);
       const robots = await RobotsTxtFile.find(`${origin}/`);
       if (!robots) {
         const blocked: RobotsLoadResult = { ok: false, reason: 'robots_missing' };
@@ -27,6 +29,9 @@ export function createRobotsGate() {
       cache.set(origin, ok);
       return ok;
     } catch (err) {
+      if (err instanceof SsrfBlockedError) {
+        throw err;
+      }
       const detail = err instanceof Error ? err.message : String(err);
       const blocked: RobotsLoadResult = {
         ok: false,
@@ -89,7 +94,13 @@ export function createRobotsGate() {
       } catch {
         return false;
       }
-      const result = await load(origin);
+      let result: RobotsLoadResult;
+      try {
+        result = await load(origin);
+      } catch (err) {
+        if (err instanceof SsrfBlockedError) return false;
+        throw err;
+      }
       if (!result.ok) return false;
       return (
         result.robots.isAllowed(url, BOT.name) || result.robots.isAllowed(url, '*')

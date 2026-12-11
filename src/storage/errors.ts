@@ -112,6 +112,20 @@ export class RobotsBlockedError extends Error {
   }
 }
 
+export class SsrfBlockedError extends Error {
+  readonly code = 'SSRF_BLOCKED' as const;
+  readonly url: string;
+  readonly reason: string;
+  readonly ip: string | null;
+  constructor(url: string, reason: string, ip: string | null = null) {
+    super(`SSRF blocked for ${url}: ${reason}${ip ? ` (${ip})` : ''}`);
+    this.name = 'SsrfBlockedError';
+    this.url = url;
+    this.reason = reason;
+    this.ip = ip;
+  }
+}
+
 export function isPersistenceError(err: unknown): err is PersistenceError {
   return err instanceof PersistenceError || (err as { code?: string })?.code === 'PERSISTENCE_FAILED';
 }

@@ -22,6 +22,7 @@ import {
 import { computeSeedKey, normalizeSeeds } from '../storage/seed-key.js';
 import { listFailures, readFailure } from '../storage/failure-archive.js';
 import { summarizeFailures } from '../storage/failures-report.js';
+import { SsrfBlockedError } from '../storage/errors.js';
 
 type Json = Record<string, unknown>;
 
@@ -444,6 +445,9 @@ export function createCrawlApiServer(options?: { dataDir?: string; port?: number
 
       return send(res, 404, { error: 'not found' });
     } catch (err) {
+      if (err instanceof SsrfBlockedError) {
+        return send(res, 400, { error: err.message, code: err.code });
+      }
       const message = err instanceof Error ? err.message : String(err);
       return send(res, err instanceof SyntaxError ? 400 : 500, { error: message });
     }

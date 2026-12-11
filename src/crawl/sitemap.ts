@@ -7,7 +7,8 @@ import { crawlDedupKey, type AliasTable } from './dedup.js';
 import type { SectionQuota } from './section-quota.js';
 import type { DiscoveryLedger } from './discovery-ledger.js';
 import { trapRuleFor, type DirectoryCap } from './link-trap.js';
-import { describeTransportError } from '../storage/errors.js';
+import { describeTransportError, SsrfBlockedError } from '../storage/errors.js';
+import { safeFetch } from './ssrf.js';
 
 const MAX_SITEMAPS = 40;
 const MAX_URLS = 50_000;
@@ -129,13 +130,12 @@ type FetchOutcome =
 async function fetchText(url: string): Promise<FetchOutcome> {
   let outcome: FetchOutcome;
   try {
-    const res = await fetch(url, {
+    const res = await safeFetch(url, {
       signal: AbortSignal.timeout(FETCH_MS),
       headers: {
         Accept: 'application/xml,text/xml,text/plain,*/*',
         'User-Agent': `${BOT.name}/1.0 (+https://geekatyourspot.com)`,
       },
-      redirect: 'follow',
     });
     if (res.ok) {
       outcome = { kind: 'ok', text: await res.text() };
@@ -145,7 +145,11 @@ async function fetchText(url: string): Promise<FetchOutcome> {
       outcome = { kind: 'failed', detail: `HTTP ${res.status}` };
     }
   } catch (err) {
-    outcome = { kind: 'failed', detail: `transport: ${describeTransportError(err)}` };
+    if (err instanceof SsrfBlockedError) {
+      outcome = { kind: 'failed', detail: `ssrf_blocked: ${err.message}` };
+    } else {
+      outcome = { kind: 'failed', detail: `transport: ${describeTransportError(err)}` };
+    }
   }
 
   if (outcome.kind === 'ok') {

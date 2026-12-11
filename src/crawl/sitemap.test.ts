@@ -309,9 +309,15 @@ describe('loadSiteMapForSeed — robots.txt, sitemap indexes, and the ceilings',
     const address = server.address();
     assert(address && typeof address !== 'string');
     origin = `http://127.0.0.1:${address.port}`;
+    prevLoopback = process.env.ALLOW_LOOPBACK_TEST;
+    process.env.ALLOW_LOOPBACK_TEST = '1';
   });
 
+  let prevLoopback: string | undefined;
+
   after(() => {
+    if (prevLoopback === undefined) delete process.env.ALLOW_LOOPBACK_TEST;
+    else process.env.ALLOW_LOOPBACK_TEST = prevLoopback;
     server.close();
   });
 

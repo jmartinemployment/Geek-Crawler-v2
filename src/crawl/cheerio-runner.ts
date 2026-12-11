@@ -6,7 +6,8 @@ import {
   type CrawlPersist,
 } from '../storage/persist.js';
 import type { NewsSource } from '../storage/geek-api-client.js';
-import { RobotsBlockedError } from '../storage/errors.js';
+import { RobotsBlockedError, SsrfBlockedError } from '../storage/errors.js';
+import { assertSafeUrl } from './ssrf.js';
 import { extractHrefs, sameOriginUrls } from './links.js';
 import { extractCleanContent } from './extract-content.js';
 import { buildProxyConfiguration } from './proxy.js';
@@ -111,6 +112,8 @@ export async function prepareCheerioCrawl(
 
   const robots = createRobotsGate();
   for (const seed of seeds) {
+    // Deterministic SSRF guard before any robots.txt fetch or GeekAPI run creation.
+    await assertSafeUrl(seed);
     const origin = new URL(seed).origin;
     await robots.requireOrigin(origin);
     // Before the run exists, so a site that disallows everything costs one robots.txt request
@@ -365,6 +368,7 @@ async function executeCheerioCrawl(
       },
       preNavigationHooks: [
         async ({ request }, gotOptions) => {
+          await assertSafeUrl(request.url);
           dedup.bump('httpRequests');
           gotOptions.agent = { http: httpAgent, https: httpsAgent };
           gotOptions.headers = {
@@ -786,4 +790,4 @@ async function executeCheerioCrawl(
   };
 }
 
-export { RobotsBlockedError };
+export { RobotsBlockedError, SsrfBlockedError };

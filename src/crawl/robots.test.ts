@@ -25,9 +25,13 @@ async function withRobots(
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   assert(address && typeof address !== 'string');
+  const prevLoopback = process.env.ALLOW_LOOPBACK_TEST;
+  process.env.ALLOW_LOOPBACK_TEST = '1';
   try {
     await run(`http://127.0.0.1:${address.port}`);
   } finally {
+    if (prevLoopback === undefined) delete process.env.ALLOW_LOOPBACK_TEST;
+    else process.env.ALLOW_LOOPBACK_TEST = prevLoopback;
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 }
